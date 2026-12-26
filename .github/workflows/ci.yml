@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint with ruff
+        run: |
+          ruff check src tests examples
+      - name: Type-check with mypy --strict
+        run: |
+          mypy --strict src
+      - name: Run pytest with warnings as errors
+        run: |
+          pytest -v -W error
+      - name: Run LagLintBench, demo, and quickstart under -O
+        run: |
+          python -O -m laglint.cli bench
+          python -O -m laglint.cli demo
+          python examples/01_quickstart_causality_audit.py
+
+  wheel-smoke:
+    name: Isolated Pure-Python/NumPy Wheel Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir dist
+      - name: Smoke-test installed wheel in isolated venv (no pytest/pandas/transformers)
+        run: |
+          python -m venv /tmp/wheel-smoke-venv
+          /tmp/wheel-smoke-venv/bin/pip install --upgrade pip
+          /tmp/wheel-smoke-venv/bin/pip install dist/laglint-*.whl
+          /tmp/wheel-smoke-venv/bin/laglint --help
+          /tmp/wheel-smoke-venv/bin/laglint demo --json > /tmp/demo.json
+          /tmp/wheel-smoke-venv/bin/python -O -m laglint.cli bench --html /tmp/bench.html --sarif /tmp/bench.sarif
+          /tmp/wheel-smoke-venv/bin/python -c "import sys, laglint; assert 'numpy' not in sys.modules"
+          /tmp/wheel-smoke-venv/bin/python -c "import json; json.load(open('/tmp/demo.json')); json.load(open('/tmp/bench.sarif'))"
